@@ -1,0 +1,32 @@
+{
+  "name": "devops-final-itla",
+  "version": "2.0.0",
+  "description": "Proyecto Final: Diseño e Implementación de Pipeline DevOps (ITLA) - API de tareas con SQLite, CI/CD, Docker, ghcr.io, monitoreo y alertas",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "jest --coverage",
+    "lint": "eslint .",
+    "alerta": "node scripts/alerta.js"
+  },
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0",
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "collectCoverageFrom": ["src/**/*.js", "!src/server.js"],
+    "coverageThreshold": {
+      "global": { "statements": 80, "lines": 80, "functions": 80, "branches": 65 }
+    }
+  }
+}

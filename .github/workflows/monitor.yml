@@ -1,0 +1,56 @@
+# Monitoreo y alertas: cada 6 horas (o manualmente) levanta la imagen publicada en ghcr.io,
+# genera tráfico, revisa /health y /metrics y, si algo falla, abre un Issue (GitHub además avisa por correo).
+name: Monitoreo
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+  issues: write
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Iniciar sesión en ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Levantar la imagen publicada
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          docker run -d --name app -p 3000:3000 "$IMAGE"
+          for i in $(seq 1 20); do curl -fs http://localhost:3000/health && break; sleep 1; done
+      - name: Generar tráfico de prueba
+        run: |
+          curl -fs -X POST -H 'Content-Type: application/json' -d '{"titulo":"monitoreo"}' http://localhost:3000/api/tareas
+          curl -fs http://localhost:3000/api/tareas
+      - name: Revisar salud y métricas (falla si hay alerta)
+        run: node scripts/alerta.js --una-vez
+        env:
+          URL: http://localhost:3000
+          ERRORES_MAX: '0'
+      - name: Logs del contenedor
+        if: always()
+        run: docker logs app
+      - name: Abrir Issue de alerta
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'ALERTA: falló el monitoreo programado',
+              body: `El workflow de monitoreo detectó un problema.\nRevisa la ejecución: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            });

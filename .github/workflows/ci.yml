@@ -1,0 +1,94 @@
+# Pipeline CI/CD: se ejecuta en cada push y pull request hacia main.
+# Etapas: calidad+pruebas -> imagen Docker (prueba de humo y publicación en ghcr.io) -> despliegue a GitHub Pages
+name: CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  calidad-pruebas:
+    name: Análisis estático y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Análisis estático (ESLint)
+        run: npm run lint
+      - name: Pruebas unitarias e integración (con umbral de cobertura)
+        run: npm test
+      - name: Auditoría de dependencias (informativa)
+        run: npm audit --audit-level=high
+        continue-on-error: true
+      - name: Guardar reporte de cobertura
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobertura
+          path: coverage
+
+  imagen-docker:
+    name: Imagen Docker (build, prueba de humo y publicación en ghcr.io)
+    needs: calidad-pruebas
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nombre de la imagen (ghcr.io exige minúsculas)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Construir imagen
+        run: docker build -t "$IMAGE:${{ github.sha }}" .
+      - name: Prueba de humo del contenedor
+        run: |
+          docker run -d --name app -p 3000:3000 "$IMAGE:${{ github.sha }}"
+          for i in $(seq 1 20); do
+            curl -fs http://localhost:3000/health && break
+            sleep 1
+          done
+          curl -fs http://localhost:3000/health
+          curl -fs -X POST -H 'Content-Type: application/json' -d '{"titulo":"humo"}' http://localhost:3000/api/tareas
+          curl -fs http://localhost:3000/metrics
+          docker logs app
+      - name: Iniciar sesión en ghcr.io
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publicar imagen (latest y SHA del commit)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+  deploy-pages:
+    name: Despliegue a GitHub Pages
+    needs: [calidad-pruebas, imagen-docker]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4

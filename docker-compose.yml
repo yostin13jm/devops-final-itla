@@ -1,0 +1,35 @@
+# Levanta la app + un vigilante de alertas.  Uso: docker compose up --build
+services:
+  app:
+    build: .
+    image: tareas-devops
+    ports:
+      - "3000:3000"
+    volumes:
+      - datos:/data            # la base SQLite sobrevive a reinicios
+    restart: unless-stopped
+    logging:                    # logs JSON centralizados y rotados por Docker
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  monitor:
+    image: tareas-devops
+    command: ["node", "scripts/alerta.js"]
+    environment:
+      URL: http://app:3000
+      ERRORES_MAX: "0"
+      INTERVALO_S: "10"
+      # WEBHOOK_URL: "https://discord.com/api/webhooks/..."   # opcional
+    depends_on:
+      - app
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  datos:
